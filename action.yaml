@@ -2,7 +2,7 @@ name: 'AST Metrics analysis'
 description: 'Prevent architectural regressions: analyzes pull requests and reports only new or worsened issues. Full analysis on push.'
 author: 'Jean-François Lépine'
 branding:
-  icon: bar-chart
+  icon: git-pull-request
   color: blue
 
 inputs:
