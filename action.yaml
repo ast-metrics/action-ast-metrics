@@ -256,7 +256,7 @@ runs:
           const truncationNotice = `\n\n_Report truncated. The complete report is in the [job summary](${runUrl})._\n`;
           let body = `${marker}\n${report}`;
           if (Number(process.env.PUBLISHED || 0) > 0) {
-            body += '\n\nThe review page, with the architecture before and after, is in the **Artifacts** tab of this pull request.\n';
+            body += '\n\nThe review page, with the architecture before and after, is in the **Artifacts** tab of this pull request (enable *Pull Request Artifacts* under *Feature preview* to see it).\n';
           }
           if (body.length > limit) {
             body = body.slice(0, limit - truncationNotice.length) + truncationNotice;
