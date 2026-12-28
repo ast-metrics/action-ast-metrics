@@ -53,6 +53,7 @@ test_log="${runner_temp}/calls"
     FAIL_ON=high \
     MAX_FINDINGS=5 \
     WITH_SARIF=true \
+    WITH_PR_ARTIFACT=true \
     RUNNER_TEMP="${runner_temp}" \
     GITHUB_OUTPUT="${github_output}" \
     bash "${runner}"
@@ -80,6 +81,11 @@ jq -e '
 jq -e '[.regressions[].file] == ["projects/web/source.php"]' \
     "${runner_temp}/ast-metrics-review.json" > /dev/null \
     || fail "combined regressions are not relative to the repository root"
+# One review page per project, named after its directory.
+printf 'AST Metrics projects-api\t%s/ast-metrics-project-reports/001/review.html\nAST Metrics projects-web\t%s/ast-metrics-project-reports/002/review.html\n' \
+    "${runner_temp}" "${runner_temp}" | diff - "${runner_temp}/ast-metrics-pr-artifacts.tsv" \
+    || fail "pull request artifacts are not listed per project"
+assert_file_contains "${runner_temp}/ast-metrics-project-reports/001/review.html" 'threshold: api,'
 jq -e '.runs | length == 2' "${runner_temp}/ast-metrics-review.sarif" > /dev/null \
     || fail "combined SARIF does not contain both projects"
 jq -e '
@@ -145,6 +151,7 @@ legacy_log="${legacy_temp}/calls"
     DIRECTORIES_FILE="${legacy_directories_file}" \
     BASE_REF=origin/main \
     WITH_SARIF=false \
+    WITH_PR_ARTIFACT=true \
     RUNNER_TEMP="${legacy_temp}" \
     GITHUB_OUTPUT="${legacy_output}" \
     bash "${runner}"
@@ -156,6 +163,31 @@ jq -e 'has("projects") | not' "${legacy_temp}/ast-metrics-review.json" > /dev/nu
 jq -e '[.regressions[].file] == ["projects/api/source.php"]' \
     "${legacy_temp}/ast-metrics-review.json" > /dev/null \
     || fail "legacy regressions are not relative to the repository root"
+
+test "$(cut -f1 "${legacy_temp}/ast-metrics-pr-artifacts.tsv")" = "AST Metrics" \
+    || fail "a single project artifact is not named AST Metrics"
+
+# A release older than the review page still reviews, without the artifact.
+old_temp="${test_root}/old"
+mkdir -p "${old_temp}"
+: > "${old_temp}/output"
+(
+    cd "${repository}"
+    PATH="${repository}/bin:${PATH}" \
+    AST_METRICS_TEST_LOG="${old_temp}/calls" \
+    AST_METRICS_TEST_OLD_CLI=true \
+    MODE=review \
+    ISOLATED=true \
+    DIRECTORIES_FILE="${directories_file}" \
+    BASE_REF=origin/main \
+    WITH_PR_ARTIFACT=true \
+    RUNNER_TEMP="${old_temp}" \
+    GITHUB_OUTPUT="${old_temp}/output" \
+    bash "${runner}"
+) > "${old_temp}/log"
+test -f "${old_temp}/ast-metrics-review.json" || fail "an older release no longer reviews"
+test ! -s "${old_temp}/ast-metrics-pr-artifacts.tsv" || fail "an older release listed an artifact"
+assert_file_contains "${old_temp}/log" "cannot write the review page"
 
 # A directory name carrying a backtick must not break out of the Markdown code
 # span of its project heading.
@@ -178,5 +210,27 @@ mkdir -p "${awkward_temp}"
     bash "${runner}"
 )
 assert_file_contains "${awkward_temp}/ast-metrics-report.md" '## Project `` pack`age ``'
+
+# Artifact names keep letters, digits, periods, hyphens and underscores, and
+# two directories that reduce to the same name stay apart.
+mkdir -p "${repository}/pack-age"
+printf 'threshold: dash\n' > "${repository}/pack-age/.ast-metrics.yaml"
+printf '%s\npack-age\n' "${awkward}" > "${awkward_directories_file}"
+: > "${awkward_temp}/output"
+(
+    cd "${repository}"
+    PATH="${repository}/bin:${PATH}" \
+    AST_METRICS_TEST_LOG="${awkward_temp}/calls" \
+    MODE=review \
+    ISOLATED=true \
+    DIRECTORIES_FILE="${awkward_directories_file}" \
+    BASE_REF=origin/main \
+    WITH_PR_ARTIFACT=true \
+    RUNNER_TEMP="${awkward_temp}" \
+    GITHUB_OUTPUT="${awkward_temp}/output" \
+    bash "${runner}"
+)
+printf 'AST Metrics pack-age\nAST Metrics pack-age 2\n' | diff - <(cut -f1 "${awkward_temp}/ast-metrics-pr-artifacts.tsv") \
+    || fail "artifact names are not sanitized or not unique"
 
 echo "Directory execution tests passed"

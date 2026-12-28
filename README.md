@@ -58,9 +58,14 @@ The action degrades gracefully depending on the permissions you grant:
 | Check status and job summary | none | always works, including pull requests from forks |
 | Inline annotations (`annotations`) | none | always works, including pull requests from forks |
 | Pull request comment | `pull-requests: write` | skipped with a notice; the report stays in the job summary |
+| Review page in the Artifacts tab (`pr-artifact`) | `pull-requests: write` | skipped with a notice |
 | SARIF upload (`sarif: true`) | `security-events: write` (and GitHub Advanced Security on private repositories) | skipped without failing the build |
 
 Note: pull requests coming from forks always run with a read-only token; the comment is skipped and the job summary is used instead.
+
+### Review page
+
+On each push to a pull request, the action publishes the review page in the **Artifacts** tab: the findings, then the architecture before and after the change. Each push adds a version, attached to its commit. The tab is a [public preview](https://docs.github.com/pull-requests/how-tos/review-pull-requests/adding-artifacts-to-a-pull-request): reviewers see it once they enable *Pull Request Artifacts* under *Feature preview*, so the comment stays. The page needs an AST Metrics release that writes it; older releases skip it with a notice.
 
 ## Inputs
 
@@ -73,6 +78,7 @@ Note: pull requests coming from forks always run with a read-only token; the com
 | `base` | base branch of the PR | Git reference to compare with. |
 | `fail-on` | `never` | Fail the check when a regression of at least this severity is introduced: `high`, `medium`, `any` or `never`. |
 | `comment` | `true` | Post and update a single comment on the pull request (best effort). |
+| `pr-artifact` | `true` | Publish the review page in the Artifacts tab of the pull request, one page per project, updated on each push (best effort). |
 | `annotations` | `auto` | Annotate the changed files with the new findings, directly from the workflow (no GitHub Advanced Security required). `auto` enables them unless `sarif` is enabled, since code scanning already annotates the same findings. `true` forces both channels, `false` disables them. |
 | `sarif` | `false` | Upload regressions to GitHub code scanning. Alerts are reported by the GitHub Advanced Security bot under the Security tab; use `annotations` for plain quality annotations. |
 | `sarif-max-level` | `warning` | Ceiling for the level of the SARIF results: `error`, `warning` or `note`. Code scanning fails its own check as soon as a new `error` alert appears in the diff, so the default keeps it informative like `fail-on: never`. Set to `error` to let code scanning block the pull request. |

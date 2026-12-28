@@ -38,6 +38,8 @@ jobs:
               test -f "${RUNNER_TEMP}/ast-metrics-review.json"
               grep -q "methodologyVersion" "${RUNNER_TEMP}/ast-metrics-review.json"
               test "$(jq '.projects | length' "${RUNNER_TEMP}/ast-metrics-review.json")" = "2"
+              # Pages to publish, empty with a release that cannot write them
+              test -f "${RUNNER_TEMP}/ast-metrics-pr-artifacts.tsv"
           else
               # Full analysis mode must have produced the HTML report
               test -f "${RUNNER_TEMP}/ast-metrics-html-report/scripts/index.html"
