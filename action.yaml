@@ -34,6 +34,10 @@ inputs:
     description: 'Post (and update) a single review comment on the pull request. Best effort: requires the pull-requests: write permission; silently falls back to the job summary otherwise (e.g. pull requests from forks).'
     required: false
     default: 'true'
+  pr-artifact:
+    description: 'Publish the review page in the Artifacts tab of the pull request (GitHub public preview, shown to people who enabled it). Best effort: requires the pull-requests: write permission and an AST Metrics release that writes the page; skipped with a notice otherwise.'
+    required: false
+    default: 'true'
   sarif:
     description: 'Upload regressions to GitHub code scanning as SARIF. Requires the security-events: write permission, and GitHub Advanced Security on private repositories. Note: code scanning alerts are reported by the GitHub Advanced Security bot and listed under the Security tab; for plain quality annotations, see the annotations input.'
     required: false
@@ -159,6 +163,7 @@ runs:
         MAX_FINDINGS: ${{ inputs.max-findings }}
         WITH_SARIF: ${{ inputs.sarif }}
         SARIF_MAX_LEVEL: ${{ inputs.sarif-max-level }}
+        WITH_PR_ARTIFACT: ${{ inputs.pr-artifact }}
       run: |
         set -e
         MODE=review bash "${GITHUB_ACTION_PATH}/scripts/run-directories.sh"
@@ -194,10 +199,50 @@ runs:
             echo "::${level} file=${file},line=${line},title=AST Metrics (${rule})::${message}"
         done
 
+    - name: Publish pull request artifact (best effort)
+      id: artifact
+      if: (github.event_name == 'pull_request') && steps.scope.outputs.has-directories == 'true' && inputs.pr-artifact == 'true'
+      continue-on-error: true
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          const list = `${process.env.RUNNER_TEMP}/ast-metrics-pr-artifacts.tsv`;
+          const pages = fs.existsSync(list)
+            ? fs.readFileSync(list, 'utf8').split('\n').filter(Boolean).map(line => line.split('\t'))
+            : [];
+          let published = 0;
+          for (const [name, file] of pages) {
+            try {
+              // Each push adds a version to the artifact of the same name,
+              // attached to the commit it describes.
+              await github.request('PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{name}', {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: context.issue.number,
+                name,
+                type: 'embedded_html',
+                body: fs.readFileSync(file, 'utf8'),
+                commit_oid: context.payload.pull_request.head.sha,
+                headers: { 'X-GitHub-Api-Version': '2026-03-10' },
+              });
+              published++;
+            } catch (error) {
+              if (error.status === 403 || error.status === 404) {
+                core.notice('AST Metrics could not publish the review page as a pull request artifact (read-only token, e.g. fork pull request, or artifacts unavailable on this repository). To enable it, add "permissions: pull-requests: write" to the workflow.');
+                break;
+              }
+              core.warning(`AST Metrics could not publish the "${name}" pull request artifact: ${error.message}`);
+            }
+          }
+          core.setOutput('published', String(published));
+
     - name: Comment pull request (best effort)
       if: (github.event_name == 'pull_request') && inputs.comment == 'true'
       continue-on-error: true
       uses: actions/github-script@v7
+      env:
+        PUBLISHED: ${{ steps.artifact.outputs.published }}
       with:
         script: |
           const fs = require('fs');
@@ -210,6 +255,9 @@ runs:
           const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
           const truncationNotice = `\n\n_Report truncated. The complete report is in the [job summary](${runUrl})._\n`;
           let body = `${marker}\n${report}`;
+          if (Number(process.env.PUBLISHED || 0) > 0) {
+            body += '\n\nThe review page, with the architecture before and after, is in the **Artifacts** tab of this pull request (enable *Pull Request Artifacts* under *Feature preview* to see it).\n';
+          }
           if (body.length > limit) {
             body = body.slice(0, limit - truncationNotice.length) + truncationNotice;
           }

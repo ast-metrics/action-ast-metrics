@@ -7,10 +7,21 @@ set -euo pipefail
 command_name="${1:-}"
 shift || true
 
+# Releases before the review page do not mention .html in their help.
+if [ "${1:-}" = "--help" ]; then
+    if [ "${AST_METRICS_TEST_OLD_CLI:-false}" = "true" ]; then
+        echo "--output value  Save to a .md, .json, .sarif or .txt file"
+    else
+        echo "--output value  Save to a .html, .md, .json, .sarif or .txt file"
+    fi
+    exit 0
+fi
+
 markdown_report=""
 json_report=""
 sarif_report=""
 html_report=""
+output=""
 target=""
 
 while [ "$#" -gt 0 ]; do
@@ -34,6 +45,10 @@ while [ "$#" -gt 0 ]; do
         --report-html)
             shift
             html_report="${1:-}"
+            ;;
+        --output)
+            shift
+            output="${1:-}"
             ;;
         --base|--fail-on|--max-findings|--sarif-max-level)
             shift
@@ -130,6 +145,15 @@ fi
 if [ -n "${html_report}" ]; then
     mkdir -p "${html_report}"
     printf '<html>%s</html>\n' "${configuration}" > "${html_report}/index.html"
+fi
+
+if [ -n "${output}" ]; then
+    if [ "${AST_METRICS_TEST_OLD_CLI:-false}" = "true" ]; then
+        echo "flag provided but not defined: -output" >&2
+        exit 2
+    fi
+    mkdir -p "$(dirname "${output}")"
+    printf '<html>%s</html>\n' "${configuration}" > "${output}"
 fi
 
 if [ "${command_name}" = "review" ] && [ "${gate}" = "failed" ]; then

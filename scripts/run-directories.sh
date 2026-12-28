@@ -12,6 +12,7 @@ FAIL_ON="${FAIL_ON:-never}"
 MAX_FINDINGS="${MAX_FINDINGS:-5}"
 WITH_SARIF="${WITH_SARIF:-false}"
 SARIF_MAX_LEVEL="${SARIF_MAX_LEVEL:-}"
+WITH_PR_ARTIFACT="${WITH_PR_ARTIFACT:-false}"
 
 case "${MODE}" in
     review|analyze|html) ;;
@@ -107,6 +108,24 @@ EOF
     fi
 }
 
+# artifact_name names the pull request artifact of a project. GitHub accepts
+# letters, digits, spaces, periods, hyphens and underscores, and wants a letter
+# or a digit at both ends.
+artifact_name() {
+    local directory="$1"
+    local index="$2"
+    if [ "${ISOLATED}" = "false" ] || [ "${directory}" = "." ]; then
+        printf 'AST Metrics'
+        return
+    fi
+    local slug
+    slug="$(printf '%s' "${directory}" | LC_ALL=C sed 's/[^A-Za-z0-9._-]/-/g; s/^[^A-Za-z0-9]*//; s/[^A-Za-z0-9]*$//')"
+    if [ -z "${slug}" ]; then
+        slug="${index}"
+    fi
+    printf 'AST Metrics %s' "${slug:0:200}"
+}
+
 run_review() {
     : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required in review mode}"
     : "${BASE_REF:?BASE_REF is required in review mode}"
@@ -119,6 +138,18 @@ run_review() {
     : > "${projects_json}"
     : > "${sarif_projects_json}"
 
+    # The review page can be published as a pull request artifact. Releases
+    # older than the page do not know --output .html: skip it rather than fail.
+    local artifacts="${RUNNER_TEMP}/ast-metrics-pr-artifacts.tsv"
+    : > "${artifacts}"
+    local review_page="${WITH_PR_ARTIFACT}"
+    # Read the help whole: grep -q would close the pipe early, and pipefail
+    # would take the broken pipe for a missing feature.
+    if [ "${review_page}" = "true" ] && [[ "$(ast-metrics review --help 2>/dev/null || true)" != *.html* ]]; then
+        echo "::notice::This AST Metrics version cannot write the review page. Use a newer release to publish it as a pull request artifact."
+        review_page=false
+    fi
+
     local gate_code=0
     local index=0
 
@@ -130,7 +161,13 @@ run_review() {
         local markdown_report="${project_root}/review.md"
         local json_report="${project_root}/review.json"
         local sarif_report="${project_root}/review.sarif"
+        local html_report="${project_root}/review.html"
         mkdir -p "${project_root}"
+
+        local -a html_args=()
+        if [ "${review_page}" = "true" ]; then
+            html_args+=(--output "${html_report}")
+        fi
 
         local -a sarif_args=()
         if [ "${WITH_SARIF}" = "true" ]; then
@@ -151,6 +188,7 @@ run_review() {
                 --report-markdown "${markdown_report}" \
                 --report-json "${json_report}" \
                 "${sarif_args[@]}" \
+                "${html_args[@]}" \
                 "${analysis_target}"
         )
         local code=$?
@@ -177,6 +215,16 @@ run_review() {
                 --arg directory "${directory}" \
                 --slurpfile report "${sarif_report}" \
                 '{directory: $directory, report: $report[0]}' >> "${sarif_projects_json}"
+        fi
+
+        if [ "${review_page}" = "true" ] && [ -s "${html_report}" ]; then
+            local name
+            name="$(artifact_name "${directory}" "${index}")"
+            # Two directories can reduce to the same name.
+            if cut -f1 "${artifacts}" | grep -Fxq -- "${name}"; then
+                name="${name} ${index}"
+            fi
+            printf '%s\t%s\n' "${name}" "${html_report}" >> "${artifacts}"
         fi
 
         append_project_report "${combined_markdown}" "${directory}" "${markdown_report}"

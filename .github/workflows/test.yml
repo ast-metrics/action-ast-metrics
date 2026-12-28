@@ -38,8 +38,40 @@ jobs:
               test -f "${RUNNER_TEMP}/ast-metrics-review.json"
               grep -q "methodologyVersion" "${RUNNER_TEMP}/ast-metrics-review.json"
               test "$(jq '.projects | length' "${RUNNER_TEMP}/ast-metrics-review.json")" = "2"
+              # Pages to publish, empty with a release that cannot write them
+              test -f "${RUNNER_TEMP}/ast-metrics-pr-artifacts.tsv"
           else
               # Full analysis mode must have produced the HTML report
               test -f "${RUNNER_TEMP}/ast-metrics-html-report/scripts/index.html"
               test -f "${RUNNER_TEMP}/ast-metrics-html-report/tests/fixtures/index.html"
           fi
+
+  # The review page is not in a release yet: build AST Metrics from main to
+  # publish it on the pull requests of this repository.
+  review-page:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Build AST Metrics from main
+        run: |
+          go install github.com/ast-metrics/ast-metrics/cmd/ast-metrics@main
+          echo "$(go env GOPATH)/bin" >> "${GITHUB_PATH}"
+
+      - uses: ./
+        with:
+          version: local
+          directory: tests/fixtures
+          only-changed: false
+
+      - name: Assertions
+        shell: bash
+        run: |
+          set -e
+          test "$(wc -l < "${RUNNER_TEMP}/ast-metrics-pr-artifacts.tsv")" = "1"
+          test "$(cut -f1 "${RUNNER_TEMP}/ast-metrics-pr-artifacts.tsv")" = "AST Metrics"
